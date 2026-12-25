@@ -36,4 +36,41 @@ The end state is a platform that gives a single operator a clear, honest read on
 
 ## Stack
 
-Go · HTMX · Leaflet.js · NOAA NEXRAD (AWS S3) · Docker Compose · Prometheus
+Python · FastAPI · MetPy · NumPy · Leaflet.js · NWS public radar and alert feeds
+
+Planned: Docker Compose, Prometheus.
+
+---
+
+## Running it
+
+Needs Python 3.12 or newer (on Debian and Ubuntu, also the `python3-venv` package).
+
+```bash
+make install   # create .venv and install everything
+make run       # then open http://localhost:8080
+make test
+```
+
+Settings, all optional, are environment variables:
+
+| Variable | Default | |
+|---|---|---|
+| `HELOHA_HOST` | `0.0.0.0` | Address to listen on. The default is reachable from your network. |
+| `HELOHA_PORT` | `8080` | |
+| `HELOHA_USER_AGENT` | httpx's own | Sent to NWS, who ask API clients to include a contact. |
+
+---
+
+## How the code is laid out
+
+Everything is in `src/heloha`:
+
+- `ingest.py` downloads the latest scan for each site every two minutes
+- `level3.py` decodes a NEXRAD Level 3 file, using MetPy, and removes noise
+- `store.py` keeps the last 12 scans per site and picks which belong in a frame
+- `tiles.py` draws map tiles, and holds the color scales
+- `alerts.py` fetches active NWS alerts and finds shapes for those issued by zone
+- `app.py` is the web server, and `templates/index.html` the map page
+
+The tests run offline, against real radar files in `tests/data`.

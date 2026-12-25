@@ -1,16 +1,15 @@
-BIN := bin/heloha-server
-CMD := ./cmd/heloha-server
+.PHONY: install run test lint
 
-.PHONY: build run test tidy
-
-build:
-	go build -o $(BIN) $(CMD)
+install:
+	test -x .venv/bin/pip || python3 -m venv .venv
+	.venv/bin/pip install -e '.[dev]'
 
 run:
-	go run $(CMD)
+	.venv/bin/heloha
 
 test:
-	go test ./...
+	.venv/bin/pytest
 
-tidy:
-	go mod tidy
+lint:
+	.venv/bin/ruff check .
+	.venv/bin/ruff format --check .
