@@ -5,12 +5,12 @@ from collections import Counter
 from datetime import timedelta
 
 import httpx
-from helpers import NOW, raw
+from helpers import NOW, fake_scan, raw
 
 from heloha.alerts import AlertFeed
-from heloha.ingest import Ingester, product_url
+from heloha.ingest import Ingester, key_prefix
 from heloha.sites import SITES
-from heloha.store import ScanStore
+from heloha.store import MAX_FRAMES, ScanStore
 
 SQUARE = [[[-98.0, 35.0], [-97.0, 35.0], [-97.0, 36.0], [-98.0, 35.0]]]
 ZONE = "https://api.weather.gov/zones/county/OKC109"
@@ -20,44 +20,91 @@ def client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def test_product_urls():
-    site = SITES["KTLX"]
-    assert product_url(site, "reflectivity").endswith("/DS.p94r0/SI.ktlx/sn.last")
-    assert product_url(site, "velocity").endswith("/DS.p99v0/SI.ktlx/sn.last")
+class Bucket:
+    """Stands in for the S3 bucket: a listing, plus files by key."""
 
+    def __init__(self, files: dict[str, bytes]) -> None:
+        self.files = files
+        self.broken: set[str] = set()
+        self.downloads: list[str] = []
 
-def test_ingest_survives_bad_feeds_and_skips_unchanged_files():
-    files = {
-        product_url(SITES["KFDR"], "reflectivity"): raw("KFDR", "reflectivity"),
-        product_url(SITES["KFDR"], "velocity"): raw("KFDR", "velocity"),
-        product_url(SITES["KTLX"], "velocity"): b"corrupt",
-    }
-    seen = Counter()
-
-    def handler(request):
-        url = str(request.url)
-        if "SI.kinx" in url:
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        key = request.url.path[1:]
+        if self.broken & {key, request.url.params.get("prefix")}:
             raise httpx.ConnectTimeout("too slow")
-        if url not in files:
-            return httpx.Response(403)
-        if request.headers.get("If-Modified-Since") == "yesterday":
-            seen["unchanged"] += 1
-            return httpx.Response(304)
-        seen["sent"] += 1
-        return httpx.Response(200, content=files[url], headers={"Last-Modified": "yesterday"})
+        if key:
+            self.downloads.append(key)
+            return httpx.Response(200, content=self.files[key])
+        assert request.url.params["list-type"] == "2"
+        prefix, after = request.url.params["prefix"], request.url.params["start-after"]
+        keys = sorted(k for k in self.files if k.startswith(prefix) and k > after)
+        items = "".join(f"<Contents><Key>{k}</Key><Size>1</Size></Contents>" for k in keys)
+        ns = "http://s3.amazonaws.com/doc/2006-03-01/"
+        xml = f'<?xml version="1.0"?><ListBucketResult xmlns="{ns}">{items}</ListBucketResult>'
+        return httpx.Response(200, text=xml)
 
+
+def key(site: str, name: str, minutes_ago: float) -> str:
+    return f"{site}_{name}_{NOW - timedelta(minutes=minutes_ago):%Y_%m_%d_%H_%M_%S}"
+
+
+def run_ingest(bucket: Bucket, *between_runs) -> ScanStore:
     async def run():
         store = ScanStore()
-        ingester = Ingester(client(handler), store)
+        ingester = Ingester(client(bucket), store)
         await ingester.run_once()
-        assert store.version == 2
-        assert store.timeline("velocity")[0] == "KFDR"
-        await ingester.run_once()
-        assert store.version == 2
+        for change in between_runs:
+            change()
+            await ingester.run_once()
+        return store
 
-    asyncio.run(run())
-    # The corrupt file is asked for again, the two good ones are not re-sent.
-    assert seen == {"sent": 4, "unchanged": 2}
+    return asyncio.run(run())
+
+
+def test_key_names():
+    assert key_prefix(SITES["KTLX"], "reflectivity") == "TLX_N0B_"
+    assert key_prefix(SITES["KTLX"], "velocity") == "TLX_N0G_"
+
+
+def test_one_bad_feed_does_not_affect_the_others():
+    bucket = Bucket(
+        {
+            key("FDR", "N0B", 3): raw("KFDR", "reflectivity"),
+            key("FDR", "N0G", 3): raw("KFDR", "velocity"),
+            key("TLX", "N0B", 3): b"corrupt",
+            key("INX", "N0B", 3): raw("KTLX", "reflectivity"),  # from the wrong radar
+        }
+    )
+    bucket.broken.add("VNX_N0B_")
+    store = run_ingest(bucket)
+    assert store.version == 2
+    assert store.timeline("reflectivity")[0] == "KFDR"
+    assert store.timeline("velocity")[0] == "KFDR"
+
+
+def test_each_file_is_downloaded_once():
+    old, new = key("TLX", "N0B", 9), key("TLX", "N0B", 3)
+    bucket = Bucket({old: b"corrupt"})
+    store = run_ingest(
+        bucket, lambda: None, lambda: bucket.files.update({new: raw("KTLX", "reflectivity")})
+    )
+    assert bucket.downloads == [old, new]
+    assert store.version == 1
+
+
+def test_failed_download_is_retried():
+    name = key("TLX", "N0B", 3)
+    bucket = Bucket({name: raw("KTLX", "reflectivity")})
+    bucket.broken.add(name)
+    assert run_ingest(bucket, bucket.broken.clear).version == 1
+
+
+def test_start_loads_one_recent_loop(monkeypatch):
+    monkeypatch.setattr("heloha.ingest.parse", lambda *_: fake_scan())
+    recent = [key("TLX", "N0B", m) for m in range(5 * MAX_FRAMES, 0, -4)]
+    bucket = Bucket(dict.fromkeys([key("TLX", "N0B", 300), *recent], b""))
+    run_ingest(bucket)
+    assert bucket.downloads == recent[-MAX_FRAMES:]
 
 
 def alert(event, geometry=None, zones=(), ends=60):

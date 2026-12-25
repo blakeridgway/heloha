@@ -10,12 +10,10 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
-from heloha.level3 import Product, Scan
+from heloha.level3 import MAX_RANGE_KM, Product, Scan
 
 TILE = 256
 EARTH_KM = 6371.0
-# Beyond this the 0.5 degree beam is too high above the ground to be useful.
-MAX_RANGE_KM = 230.0
 
 
 @dataclass(frozen=True)
@@ -87,7 +85,7 @@ def sample(scan: Scan, bearing: np.ndarray, km: np.ndarray) -> np.ndarray:
     then smoothed with the neighboring gates. Velocity is not: averaging the two sides
     of a couplet would hide the rotation it shows.
     """
-    grid = scan.display
+    grid = scan.values
     rays, gates = grid.shape
     az = np.concatenate(([scan.azimuths[-1] - 360], scan.azimuths, [scan.azimuths[0] + 360]))
     hi = np.clip(np.searchsorted(az, bearing, side="right"), 1, rays + 1)

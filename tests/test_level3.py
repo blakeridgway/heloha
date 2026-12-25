@@ -10,18 +10,21 @@ from heloha.sites import SITES
 
 def test_reflectivity():
     scan = real_scan("KFDR", "reflectivity")
-    assert scan.values.shape == (360, 460)
-    assert scan.gate_km == pytest.approx(1.0)
-    assert scan.time.isoformat() == "2026-12-25T03:57:12+00:00"
-    assert np.nanmin(scan.values) == -31.5
-    assert np.nanmax(scan.values) == 58.0
+    # Half-degree radials and quarter-kilometer gates, cut off at 230 km.
+    assert scan.values.shape == (720, 921)
+    assert scan.gate_km == pytest.approx(0.25)
+    assert scan.time.isoformat() == "2026-12-25T03:57:11+00:00"
+    assert np.nanmin(scan.values) == -32.0
+    assert np.nanmax(scan.values) == 63.0
     assert (np.diff(scan.azimuths) > 0).all()
 
 
-def test_velocity_gates_are_a_quarter_kilometer():
+def test_velocity():
     scan = real_scan("KFDR", "velocity")
-    assert scan.values.shape == (360, 1200)
+    assert scan.values.shape == (720, 921)
     assert scan.gate_km == pytest.approx(0.25)
+    assert np.nanmin(scan.values) == -63.5
+    assert np.nanmax(scan.values) == 63.0
 
 
 def test_velocity_lines_up_with_reflectivity():
@@ -35,7 +38,7 @@ def test_velocity_lines_up_with_reflectivity():
 
 
 def test_wrong_product_or_site_is_rejected():
-    with pytest.raises(Level3Error, match="got product 94"):
+    with pytest.raises(Level3Error, match="got product 153"):
         parse(SITES["KFDR"], "velocity", raw("KFDR", "reflectivity"))
     with pytest.raises(Level3Error, match="not KTLX"):
         parse(SITES["KTLX"], "reflectivity", raw("KFDR", "reflectivity"))

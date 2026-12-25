@@ -36,7 +36,7 @@ The end state is a platform that gives a single operator a clear, honest read on
 
 ## Stack
 
-Python · FastAPI · MetPy · NumPy · Leaflet.js · NWS public radar and alert feeds
+Python · FastAPI · MetPy · NumPy · Leaflet.js · Unidata's NEXRAD archive (AWS S3) · NWS alerts
 
 Planned: Docker Compose, Prometheus.
 
@@ -58,7 +58,7 @@ Settings, all optional, are environment variables:
 |---|---|---|
 | `HELOHA_HOST` | `0.0.0.0` | Address to listen on. The default is reachable from your network. |
 | `HELOHA_PORT` | `8080` | |
-| `HELOHA_USER_AGENT` | httpx's own | Sent to NWS, who ask API clients to include a contact. |
+| `HELOHA_USER_AGENT` | httpx's own | Sent with every request. NWS asks API clients to include a contact. |
 
 ---
 
@@ -66,7 +66,7 @@ Settings, all optional, are environment variables:
 
 Everything is in `src/heloha`:
 
-- `ingest.py` downloads the latest scan for each site every two minutes
+- `ingest.py` checks every minute for new super-resolution scans of each site
 - `level3.py` decodes a NEXRAD Level 3 file, using MetPy, and removes noise
 - `store.py` keeps the last 12 scans per site and picks which belong in a frame
 - `tiles.py` draws map tiles, and holds the color scales

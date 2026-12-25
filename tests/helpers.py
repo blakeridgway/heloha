@@ -12,7 +12,7 @@ NOW = datetime.now(UTC).replace(microsecond=0)
 
 
 def raw(site: str, product: str) -> bytes:
-    """A real file from the NWS server, 25 December 2026 around 04:00 UTC."""
+    """A real super-resolution file, 25 December 2026 around 04:00 UTC."""
     return (DATA / f"{site}_{product}.nids").read_bytes()
 
 
@@ -25,8 +25,8 @@ def fake_scan(site="KTLX", product="reflectivity", minutes_ago=0.0, value=50.0) 
     grid = np.full((360, 300), value, dtype=np.float32)
     s = SITES[site]
     time = NOW - timedelta(minutes=minutes_ago)
-    return Scan(s.id, product, time, s.lat, s.lon, 1.0, np.arange(360) + 0.5, grid, grid)
+    return Scan(s.id, product, time, s.lat, s.lon, 1.0, np.arange(360) + 0.5, grid)
 
 
 def with_grid(scan: Scan, grid: np.ndarray) -> Scan:
-    return replace(scan, values=grid, display=grid)
+    return replace(scan, values=grid)

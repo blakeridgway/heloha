@@ -16,9 +16,9 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
 
 ## Phase 1: Single Radar Ingestion & Display ✅
 
-*Approach changed from AWS S3 → NWS public FTP (`tgftp.nws.noaa.gov`). No credentials required.*
+*Data comes from Unidata's public `unidata-nexrad-level3` S3 bucket. No credentials required.*
 
-- [x] Fetch latest Level 3 N0Q (Digital Base Reflectivity 0.5°) via HTTP from NWS FTP
+- [x] Fetch Level 3 N0B (super-resolution base reflectivity, 0.5°) for each site
 - [x] Parse NEXRAD Level 3 files with MetPy
 - [x] Web Mercator tile renderer with bilinear interpolation between radials and range bins
 - [x] In-memory tile cache, keyed by the scans drawn so it never needs invalidating
@@ -33,13 +33,13 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
 
 *Nearest-radar compositing done per-pixel at tile render time — no pre-built mosaic grid needed.*
 
-- [x] 15 NEXRAD sites (OK, TX, KS, AR, MO, LA) ingested concurrently every 2 minutes
-- [x] Per-site, per-product ring buffer (12 frames of history)
+- [x] 15 NEXRAD sites (OK, TX, KS, AR, MO, LA) ingested concurrently, checked every minute
+- [x] Per-site, per-product ring buffer (12 frames of history, loaded at startup)
 - [x] Composite tile endpoint: nearest radar per pixel within 230 km range
 - [x] NWS active alerts overlay, including watches and others issued by zone
 - [x] Range rings (100 / 200 km) and site markers with tooltips on all 15 sites
-- [x] Loop animation: scrubber + play/pause, 500 ms/frame, builds up to 12 frames (~24 min)
-- [x] REFL / VEL product toggle (velocity is `DS.p99v0` on the NWS server)
+- [x] Loop animation: scrubber + play/pause, 500 ms/frame, 12 frames
+- [x] REFL / VEL product toggle (velocity is N0G, super-resolution)
 - [x] Loop frames matched by scan time; radars silent for 20 min dropped from the picture
 - [x] Leaflet scale bar
 
@@ -56,9 +56,8 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
   - [ ] Frame-to-frame centroid correlation to assign persistent `TrackID`
   - [ ] Store per-track history: location, time, intensity, motion vector
 - [ ] **Velocity Source**
-  - [x] Level 3 base velocity from the NWS server
-  - [ ] Super-resolution reflectivity and velocity (`DS.00n0b`, `DS.00n0g`; MetPy reads both)
-  - [ ] ZDR and CC (`DS.159x0`, `DS.161c0`)
+  - [x] Super-resolution Level 3 velocity (N0G)
+  - [ ] ZDR and CC (`DS.159x0`, `DS.161c0` on the NWS server, `tgftp.nws.noaa.gov`)
   - [ ] Level 2, if needed: the `unidata-nexrad-level2` S3 bucket allows anonymous access
 - [ ] **NWS's own detections**, to use or to check ours against: tornado signatures (`DS.61tvs`),
   storm tracks (`DS.58sti`), hail (`DS.p59hi`), mesocyclones (`DS.141md`)

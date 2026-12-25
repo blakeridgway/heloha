@@ -13,8 +13,11 @@ from heloha.sites import Site
 
 Product = Literal["reflectivity", "velocity"]
 
-# NEXRAD product codes for the 0.5 degree digital products.
-PRODUCT_CODES: dict[Product, int] = {"reflectivity": 94, "velocity": 99}
+# NEXRAD product codes for the super-resolution digital products.
+PRODUCT_CODES: dict[Product, int] = {"reflectivity": 153, "velocity": 154}
+
+# Beyond this the 0.5 degree beam is too high above the ground to be useful.
+MAX_RANGE_KM = 230.0
 
 # Echoes weaker than this are not drawn: mostly clutter, insects and birds.
 MIN_DBZ = 20.0
@@ -31,9 +34,8 @@ class Level3Error(ValueError):
 class Scan:
     """One 0.5 degree sweep from one radar.
 
-    ``values`` is (radial, gate) in dBZ or m/s, with NaN where there is no data.
-    Radials are sorted by ``azimuths``, their center bearings in degrees.
-    ``display`` is what the map draws: the same grid with noise removed.
+    ``values`` is (radial, gate) in dBZ or m/s, with noise removed and NaN where there
+    is no data. Radials are sorted by ``azimuths``, their center bearings in degrees.
     """
 
     site: str
@@ -44,7 +46,6 @@ class Scan:
     gate_km: float
     azimuths: np.ndarray
     values: np.ndarray
-    display: np.ndarray
 
 
 def parse(site: Site, product: Product, data: bytes) -> Scan:
@@ -76,6 +77,8 @@ def _parse(site: Site, product: Product, data: bytes) -> Scan:
     # Gate size comes from the product's range. The packet's own scale factor says
     # 0.999 for every product, which is wrong for velocity's 0.25 km gates.
     gate_km = f.max_range / values.shape[1]
+    # Drop what is out of range, keeping one gate more to smooth the edge with.
+    values = values[:, : int(np.ceil(MAX_RANGE_KM / gate_km)) + 1]
 
     start = np.asarray(packet["start_az"], dtype=float)
     width = (np.asarray(packet["end_az"], dtype=float) - start) % 360
@@ -83,11 +86,11 @@ def _parse(site: Site, product: Product, data: bytes) -> Scan:
     order = np.argsort(azimuths)
     azimuths, values = azimuths[order], values[order]
 
-    # Values come in steps of 0.5, which half precision holds exactly in half the memory.
-    display = full = values.astype(np.float16)
     if product == "reflectivity":
-        display = remove_specks(values, gate_km, np.median(width)).astype(np.float16)
-    return Scan(site.id, product, time, f.lat, f.lon, gate_km, azimuths, full, display)
+        values = remove_specks(values, gate_km, np.median(width))
+    # Values come in steps of 0.5, which half precision holds exactly in half the memory.
+    values = values.astype(np.float16)
+    return Scan(site.id, product, time, f.lat, f.lon, gate_km, azimuths, values)
 
 
 def remove_specks(dbz: np.ndarray, gate_km: float, beam_deg: float) -> np.ndarray:

@@ -24,20 +24,22 @@ from heloha.tiles import PALETTES, TileRenderer
 
 log = logging.getLogger(__name__)
 
-REFRESH_SECONDS = 120
+# In storms a radar repeats its lowest tilt about every 100 seconds.
+INGEST_SECONDS = 60
+ALERT_SECONDS = 120
 
 Zoom = Annotated[int, Path(ge=0, le=19)]
 Index = Annotated[int, Path(ge=0)]
 
 
-async def repeat(name: str, job: Callable[[], Awaitable[None]]) -> None:
-    """Run a job every two minutes for as long as the server is up."""
+async def repeat(name: str, seconds: int, job: Callable[[], Awaitable[None]]) -> None:
+    """Run a job at an interval for as long as the server is up."""
     while True:
         try:
             await job()
         except Exception:
             log.exception("%s failed", name)
-        await asyncio.sleep(REFRESH_SECONDS)
+        await asyncio.sleep(seconds)
 
 
 def create_app(*, live: bool = True) -> FastAPI:
@@ -56,8 +58,10 @@ def create_app(*, live: bool = True) -> FastAPI:
         tasks = []
         if live:
             tasks = [
-                asyncio.create_task(repeat("ingest", Ingester(client, store).run_once)),
-                asyncio.create_task(repeat("alerts", alerts.refresh)),
+                asyncio.create_task(
+                    repeat("ingest", INGEST_SECONDS, Ingester(client, store).run_once)
+                ),
+                asyncio.create_task(repeat("alerts", ALERT_SECONDS, alerts.refresh)),
             ]
         yield
         for task in tasks:
