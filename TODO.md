@@ -89,7 +89,7 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
 ## Phase 5: SRE & Productionization
 
 - [ ] `Dockerfile`
-- [ ] Run the tests in CI
+- [x] Tests and lint in CI (GitHub Actions)
 - [ ] `docker-compose.yml` with Prometheus scraping `/metrics`
 - [ ] Prometheus metrics: `radar_files_processed_total`, `data_latency_seconds`, `active_threats_gauge`
 - [ ] Readiness probe: fail if no radar data ingested in last 10 min
