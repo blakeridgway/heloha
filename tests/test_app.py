@@ -41,6 +41,14 @@ def test_frames_and_tiles(web):
     assert web.get(f"{base}/latest/7/29/50.png").content == tiles[2].content
 
 
+def test_raw_switch(web):
+    web.store.add(fake_scan())
+    url = "/api/v1/tile/composite/reflectivity/latest/7/29/50.png"
+    assert web.get(f"{url}?raw=true").status_code == 200
+    assert web.get(f"{url}?raw=maybe").status_code == 422
+    assert 'id="btn-raw"' in web.get("/").text
+
+
 def test_single_site_tile_accepts_either_case(web):
     web.store.add(fake_scan())
     for site in ("KTLX", "ktlx"):

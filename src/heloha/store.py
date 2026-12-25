@@ -21,7 +21,7 @@ class ScanStore:
 
     @property
     def version(self) -> int:
-        """Goes up each time a scan is added."""
+        """Goes up each time a scan is added or replaced."""
         return self._version
 
     def add(self, scan: Scan) -> bool:
@@ -33,6 +33,17 @@ class ScanStore:
             ring.append(scan)
             self._version += 1
             return True
+
+    def replace(self, scan: Scan) -> bool:
+        """Swap in a better version of a scan. Returns False if we no longer have it."""
+        with self._lock:
+            ring = self._rings.get((scan.product, scan.site), ())
+            for i, old in enumerate(ring):
+                if old.time == scan.time:
+                    ring[i] = scan
+                    self._version += 1
+                    return True
+        return False
 
     def at(self, product: Product, when: datetime | None = None) -> list[Scan]:
         """Each site's newest scan taken by ``when`` (default now), skipping stale ones."""

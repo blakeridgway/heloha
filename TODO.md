@@ -26,6 +26,7 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
 - [x] HUD with site label, scan time, UTC + CDT live clock
 - [x] dBZ color legend
 - [x] 20 dBZ minimum threshold + removal of echoes that are both tiny (< 5 km²) and weak (< 40 dBZ)
+- [x] Noise filter using correlation coefficient (N0C), with a RAW button to see everything
 
 ---
 
@@ -57,7 +58,8 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
   - [ ] Store per-track history: location, time, intensity, motion vector
 - [ ] **Velocity Source**
   - [x] Super-resolution Level 3 velocity (N0G)
-  - [ ] ZDR and CC (`DS.159x0`, `DS.161c0` on the NWS server, `tgftp.nws.noaa.gov`)
+  - [x] CC (N0C), so far only used to filter noise
+  - [ ] ZDR (N0X)
   - [ ] Level 2, if needed: the `unidata-nexrad-level2` S3 bucket allows anonymous access
 - [ ] **NWS's own detections**, to use or to check ours against: tornado signatures (`DS.61tvs`),
   storm tracks (`DS.58sti`), hail (`DS.p59hi`), mesocyclones (`DS.141md`)
@@ -99,6 +101,8 @@ A unified, multi-radar severe weather analysis and alerting platform for Oklahom
 
 ## Backlog / Future Ideas
 
+- [ ] Filter noise from velocity too
+- [ ] Map of fixed clutter, such as wind farms, for what the CC filter leaves
 - [ ] Oklahoma Mesonet integration (ground-level wind, pressure, temp)
 - [ ] Database persistence for storm tracks (TimescaleDB or PostGIS)
 - [ ] WebSocket push notifications for threats near a user's location

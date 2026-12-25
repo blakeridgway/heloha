@@ -20,12 +20,13 @@ def real_scan(site: str, product: str) -> Scan:
     return parse(SITES[site], product, raw(site, product))
 
 
-def fake_scan(site="KTLX", product="reflectivity", minutes_ago=0.0, value=50.0) -> Scan:
+def fake_scan(site="KTLX", product="reflectivity", minutes_ago=0.0, value=50.0, cc=None) -> Scan:
     """A scan with the same value in every gate, 1 degree by 1 km out to 300 km."""
     grid = np.full((360, 300), value, dtype=np.float32)
     s = SITES[site]
     time = NOW - timedelta(minutes=minutes_ago)
-    return Scan(s.id, product, time, s.lat, s.lon, 1.0, np.arange(360) + 0.5, grid)
+    az = np.arange(360) + 0.5
+    return Scan(s.id, product, time, s.lat, s.lon, 1.0, az, grid, used_cc=cc is not None)
 
 
 def with_grid(scan: Scan, grid: np.ndarray) -> Scan:

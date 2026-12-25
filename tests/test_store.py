@@ -20,6 +20,18 @@ def test_only_newer_scans_are_added():
     assert store.version == 1
 
 
+def test_replace_swaps_a_scan_in_place():
+    first, second = fake_scan(minutes_ago=5), fake_scan(minutes_ago=1)
+    store = filled(first, second)
+    better = fake_scan(minutes_ago=5, value=30)
+    assert store.replace(better)
+    assert store.version == 3
+    assert store.at("reflectivity", first.time) == [better]
+    assert store.at("reflectivity") == [second]
+    assert not store.replace(fake_scan(minutes_ago=9))
+    assert not store.replace(fake_scan("KINX", minutes_ago=5))
+
+
 def test_keeps_a_limited_history():
     store = filled(*(fake_scan(minutes_ago=100 - i) for i in range(MAX_FRAMES + 3)))
     _, times = store.timeline("reflectivity")

@@ -129,6 +129,8 @@
   <div id="player" class="panel">
     <button id="btn-refl" class="active" onclick="setProduct('reflectivity')">REFL</button>
     <button id="btn-vel"  onclick="setProduct('velocity')">VEL</button>
+    <button id="btn-raw"  onclick="toggleRaw()" aria-pressed="false"
+            title="Show everything the radar saw, noise included">RAW</button>
     <span class="sep" style="margin:0 2px"></span>
     <button id="btn-play" onclick="playToggle()">▶</button>
     <input  id="scrubber" type="range" min="0" max="0" step="1" value="0"
@@ -169,6 +171,7 @@
     frame: null,        // scan time in epoch seconds, or null for live
     frames: [],         // scan times, oldest→newest
     version: '',        // changes when the live picture does
+    raw: false,         // show reflectivity with the noise left in
     playTimer: null,
   };
   const $ = id => document.getElementById(id);
@@ -183,9 +186,10 @@
 
   function tileUrl(frame) {
     const base = `/api/v1/tile/composite/${state.product}/`;
+    const raw = state.raw && state.product === 'reflectivity';
     return frame === null
-      ? `${base}latest/{z}/{x}/{y}.png?v=${state.version}`
-      : `${base}${frame}/{z}/{x}/{y}.png`;
+      ? `${base}latest/{z}/{x}/{y}.png?raw=${raw}&v=${state.version}`
+      : `${base}${frame}/{z}/{x}/{y}.png?raw=${raw}`;
   }
 
   function layerFor(frame) {
@@ -243,11 +247,26 @@
     state.version = '';
     $('btn-refl').classList.toggle('active', p === 'reflectivity');
     $('btn-vel').classList.toggle('active', p === 'velocity');
-    $('product-label').textContent =
-      p === 'reflectivity' ? 'Base Reflectivity 0.5°' : 'Base Velocity 0.5°';
+    $('btn-raw').disabled = p !== 'reflectivity';
+    updateLabel();
     $('legend').style.display     = p === 'reflectivity' ? 'block' : 'none';
     $('vel-legend').style.display = p === 'velocity'     ? 'block' : 'none';
     fetchFrames();
+  }
+
+  function updateLabel() {
+    $('product-label').textContent = state.product === 'velocity' ? 'Base Velocity 0.5°'
+      : 'Base Reflectivity 0.5°' + (state.raw ? ' RAW' : '');
+  }
+
+  // ── Noise filter switch ───────────────────────────────────────────────────
+  function toggleRaw() {
+    state.raw = !state.raw;
+    $('btn-raw').classList.toggle('active', state.raw);
+    $('btn-raw').setAttribute('aria-pressed', state.raw);
+    updateLabel();
+    if (state.playTimer) state.frames.forEach(layerFor);
+    showFrame(state.frame);
   }
 
   // ── Scrubber: the right-hand end is live ──────────────────────────────────

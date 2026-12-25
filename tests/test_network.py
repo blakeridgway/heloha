@@ -32,6 +32,8 @@ class Bucket:
         key = request.url.path[1:]
         if self.broken & {key, request.url.params.get("prefix")}:
             raise httpx.ConnectTimeout("too slow")
+        if key and key not in self.files:
+            return httpx.Response(404)
         if key:
             self.downloads.append(key)
             return httpx.Response(200, content=self.files[key])
@@ -97,6 +99,47 @@ def test_failed_download_is_retried():
     bucket = Bucket({name: raw("KTLX", "reflectivity")})
     bucket.broken.add(name)
     assert run_ingest(bucket, bucket.broken.clear).version == 1
+
+
+def test_scan_is_shown_at_once_and_filtered_when_cc_arrives(monkeypatch):
+    monkeypatch.setattr("heloha.ingest.parse", lambda *args: fake_scan(cc=args[3]))
+    refl, cc = key("TLX", "N0B", 1), key("TLX", "N0C", 1)
+    bucket = Bucket({refl: b"scan"})
+    filtered = []
+
+    def look(store):
+        filtered.append([s.used_cc for s in store.at("reflectivity")])
+
+    async def run():
+        store = ScanStore()
+        ingester = Ingester(client(bucket), store)
+        await ingester.run_once()
+        look(store)
+        bucket.broken.add(cc)  # the next try fails outright
+        await ingester.run_once()
+        look(store)
+        bucket.broken.clear()
+        bucket.files[cc] = b"cc"
+        await ingester.run_once()
+        look(store)
+        await ingester.run_once()
+
+    asyncio.run(run())
+    assert filtered == [[False], [False], [True]]
+    assert bucket.downloads == [refl, cc]
+
+
+def test_cc_is_fetched_with_the_scan():
+    bucket = Bucket(
+        {
+            key("FDR", "N0B", 3): raw("KFDR", "reflectivity"),
+            key("FDR", "N0C", 3): raw("KFDR", "cc"),
+        }
+    )
+    store = run_ingest(bucket)
+    scans = [s for ring in store._rings.values() for s in ring]
+    assert [s.used_cc for s in scans] == [True]
+    assert store.version == 1
 
 
 def test_start_loads_one_recent_loop(monkeypatch):
