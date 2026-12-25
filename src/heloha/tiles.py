@@ -10,12 +10,10 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
-from heloha.level3 import Product, Scan
+from heloha.level3 import MAX_RANGE_KM, Product, Scan
 
 TILE = 256
 EARTH_KM = 6371.0
-# Beyond this the 0.5 degree beam is too high above the ground to be useful.
-MAX_RANGE_KM = 230.0
 
 
 @dataclass(frozen=True)
@@ -80,14 +78,14 @@ def in_reach(scan: Scan, z: int, x: int, y: int) -> bool:
     return _km(_haversine(scan.lat, scan.lon, lat, lon)) < MAX_RANGE_KM * 1.05
 
 
-def sample(scan: Scan, bearing: np.ndarray, km: np.ndarray) -> np.ndarray:
+def sample(scan: Scan, bearing: np.ndarray, km: np.ndarray, *, raw: bool = False) -> np.ndarray:
     """Values at the given bearings (degrees) and distances from the radar.
 
     The gate a point falls in decides whether there is an echo there. Reflectivity is
     then smoothed with the neighboring gates. Velocity is not: averaging the two sides
     of a couplet would hide the rotation it shows.
     """
-    grid = scan.display
+    grid = scan.grid(raw=raw)
     rays, gates = grid.shape
     az = np.concatenate(([scan.azimuths[-1] - 360], scan.azimuths, [scan.azimuths[0] + 360]))
     hi = np.clip(np.searchsorted(az, bearing, side="right"), 1, rays + 1)
@@ -128,8 +126,11 @@ def sample(scan: Scan, bearing: np.ndarray, km: np.ndarray) -> np.ndarray:
     return np.where(np.isfinite(near) & (weight > 0), total / np.maximum(weight, 1e-9), np.nan)
 
 
-def composite(scans: Sequence[Scan], z: int, x: int, y: int) -> np.ndarray:
-    """Tile values, each pixel taken from the nearest radar within range."""
+def composite(scans: Sequence[Scan], z: int, x: int, y: int, *, raw: bool = False) -> np.ndarray:
+    """Tile values, each pixel taken from the nearest radar within range.
+
+    With ``raw``, noise is left in.
+    """
     center = (np.arange(TILE) + 0.5) / TILE
     lat = _lat(z, y + center)[:, None]
     lon = ((x + center) / 2**z * 360 - 180)[None, :]
@@ -153,7 +154,7 @@ def composite(scans: Sequence[Scan], z: int, x: int, y: int) -> np.ndarray:
                 np.cos(lat1) * np.sin(lat2) - np.sin(lat1) * np.cos(lat2) * np.cos(dlon),
             )
         )
-        out[mine] = sample(scan, bearing % 360, km[mine])
+        out[mine] = sample(scan, bearing % 360, km[mine], raw=raw)
     return out
 
 
@@ -181,16 +182,25 @@ class TileRenderer:
         self._lock = threading.Lock()
         self._tiles: OrderedDict[tuple, bytes] = OrderedDict()
 
-    def render(self, scans: Sequence[Scan], product: Product, z: int, x: int, y: int) -> bytes:
+    def render(
+        self,
+        scans: Sequence[Scan],
+        product: Product,
+        z: int,
+        x: int,
+        y: int,
+        *,
+        raw: bool = False,
+    ) -> bytes:
         scans = sorted((s for s in scans if in_reach(s, z, x, y)), key=lambda s: s.site)
         # A tile no radar covers is blank wherever it is, so they all share one entry.
         where = (z, x, y) if scans else None
-        key = (product, where, *((s.site, s.time) for s in scans))
+        key = (product, raw, where, *((s.site, s.time, s.used_cc) for s in scans))
         with self._lock:
             if key in self._tiles:
                 self._tiles.move_to_end(key)
                 return self._tiles[key]
-        png = to_png(composite(scans, z, x, y), product)
+        png = to_png(composite(scans, z, x, y, raw=raw), product)
         with self._lock:
             self._tiles[key] = png
             while len(self._tiles) > self._max:

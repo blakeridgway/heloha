@@ -1,5 +1,6 @@
 import io
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -77,6 +78,21 @@ def test_adjacent_tiles_have_no_seam():
     left, right = composite([scan], 8, x, y), composite([scan], 8, x + 1, y)
     both = np.isfinite(left[:, -1]) == np.isfinite(right[:, 0])
     assert both.mean() > 0.9
+
+
+def test_noise_is_drawn_only_in_raw():
+    scan = fake_scan()
+    everything = np.packbits(np.ones(scan.values.shape, dtype=bool))
+    scan = replace(scan, noise=everything)
+    x, y = tile_at(KTLX.lat, KTLX.lon, 9)
+    assert np.isnan(composite([scan], 9, x, y)).all()
+    np.testing.assert_allclose(composite([scan], 9, x, y, raw=True), 50)
+    renderer = TileRenderer()
+    drawn = [renderer.render([scan], "reflectivity", 9, x, y, raw=raw) for raw in (False, True)]
+    assert drawn[0] != drawn[1]
+    # Once CC arrives the same scan is drawn again.
+    cleared = replace(scan, noise=None, used_cc=True)
+    assert renderer.render([cleared], "reflectivity", 9, x, y) == drawn[1]
 
 
 def test_colors():

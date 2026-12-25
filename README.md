@@ -36,7 +36,7 @@ The end state is a platform that gives a single operator a clear, honest read on
 
 ## Stack
 
-Python · FastAPI · MetPy · NumPy · Leaflet.js · NWS public radar and alert feeds
+Python · FastAPI · MetPy · NumPy · Leaflet.js · Unidata's NEXRAD archive (AWS S3) · NWS alerts
 
 Planned: Docker Compose, Prometheus.
 
@@ -58,7 +58,7 @@ Settings, all optional, are environment variables:
 |---|---|---|
 | `HELOHA_HOST` | `0.0.0.0` | Address to listen on. The default is reachable from your network. |
 | `HELOHA_PORT` | `8080` | |
-| `HELOHA_USER_AGENT` | httpx's own | Sent to NWS, who ask API clients to include a contact. |
+| `HELOHA_USER_AGENT` | httpx's own | Sent with every request. NWS asks API clients to include a contact. |
 
 ---
 
@@ -66,11 +66,20 @@ Settings, all optional, are environment variables:
 
 Everything is in `src/heloha`:
 
-- `ingest.py` downloads the latest scan for each site every two minutes
-- `level3.py` decodes a NEXRAD Level 3 file, using MetPy, and removes noise
+- `ingest.py` checks every minute for new super-resolution scans of each site
+- `level3.py` decodes NEXRAD Level 3 files, using MetPy, and marks echoes that aren't weather
 - `store.py` keeps the last 12 scans per site and picks which belong in a frame
 - `tiles.py` draws map tiles, and holds the color scales
 - `alerts.py` fetches active NWS alerts and finds shapes for those issued by zone
 - `app.py` is the web server, and `templates/index.html` the map page
+
+### Noise
+
+Reflectivity is filtered with the correlation coefficient (CC), which each radar also
+publishes. An echo is hidden if CC is low over most of it, which is typical of birds,
+insects, wind farms and ground clutter, or if it is both tiny and weak. Tornado debris has
+low CC too, but is kept as part of its storm. The filter can be wrong: the **RAW** button
+on the map shows everything the radar saw. A scan whose CC has not arrived yet is shown
+unfiltered. Velocity is not filtered.
 
 The tests run offline, against real radar files in `tests/data`.

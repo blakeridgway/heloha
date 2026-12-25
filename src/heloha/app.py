@@ -24,20 +24,22 @@ from heloha.tiles import PALETTES, TileRenderer
 
 log = logging.getLogger(__name__)
 
-REFRESH_SECONDS = 120
+# In storms a radar repeats its lowest tilt about every 100 seconds.
+INGEST_SECONDS = 60
+ALERT_SECONDS = 120
 
 Zoom = Annotated[int, Path(ge=0, le=19)]
 Index = Annotated[int, Path(ge=0)]
 
 
-async def repeat(name: str, job: Callable[[], Awaitable[None]]) -> None:
-    """Run a job every two minutes for as long as the server is up."""
+async def repeat(name: str, seconds: int, job: Callable[[], Awaitable[None]]) -> None:
+    """Run a job at an interval for as long as the server is up."""
     while True:
         try:
             await job()
         except Exception:
             log.exception("%s failed", name)
-        await asyncio.sleep(REFRESH_SECONDS)
+        await asyncio.sleep(seconds)
 
 
 def create_app(*, live: bool = True) -> FastAPI:
@@ -56,8 +58,10 @@ def create_app(*, live: bool = True) -> FastAPI:
         tasks = []
         if live:
             tasks = [
-                asyncio.create_task(repeat("ingest", Ingester(client, store).run_once)),
-                asyncio.create_task(repeat("alerts", alerts.refresh)),
+                asyncio.create_task(
+                    repeat("ingest", INGEST_SECONDS, Ingester(client, store).run_once)
+                ),
+                asyncio.create_task(repeat("alerts", ALERT_SECONDS, alerts.refresh)),
             ]
         yield
         for task in tasks:
@@ -70,14 +74,14 @@ def create_app(*, live: bool = True) -> FastAPI:
     app.state.alerts = alerts
     templates = Jinja2Templates(directory=FilePath(__file__).parent / "templates")
 
-    def tile(scans: list[Scan], product: Product, z: int, x: int, y: int) -> Response:
+    def tile(scans: list[Scan], product: Product, z: int, x: int, y: int, raw: bool) -> Response:
         if x >= 2**z or y >= 2**z:
             raise HTTPException(404, "no such tile")
         if not scans:
             # An error, not a blank tile: a blank map would read as "no storms".
             raise HTTPException(503, "no current radar data")
         return Response(
-            renderer.render(scans, product, z, x, y),
+            renderer.render(scans, product, z, x, y, raw=raw),
             media_type="image/png",
             headers={"Cache-Control": "private, max-age=60"},
         )
@@ -92,21 +96,23 @@ def create_app(*, live: bool = True) -> FastAPI:
         return templates.TemplateResponse(request, "index.html", context)
 
     @app.get("/api/v1/tile/composite/{product}/{frame}/{z}/{x}/{y}.png")
-    def composite_tile(product: Product, frame: str, z: Zoom, x: Index, y: Index) -> Response:
-        """``frame`` is "latest", or a time from /api/v1/frames."""
+    def composite_tile(
+        product: Product, frame: str, z: Zoom, x: Index, y: Index, raw: bool = False
+    ) -> Response:
+        """``frame`` is "latest", or a time from /api/v1/frames. ``raw`` leaves noise in."""
         when = None
         if frame != "latest":
             try:
                 when = datetime.fromtimestamp(int(frame), UTC)
             except (ValueError, OverflowError, OSError):
                 raise HTTPException(400, "invalid frame") from None
-        return tile(store.at(product, when), product, z, x, y)
+        return tile(store.at(product, when), product, z, x, y, raw)
 
     @app.get("/api/v1/tile/{site}/{z}/{x}/{y}.png")
-    def site_tile(site: str, z: Zoom, x: Index, y: Index) -> Response:
+    def site_tile(site: str, z: Zoom, x: Index, y: Index, raw: bool = False) -> Response:
         """Latest reflectivity from a single radar."""
         scans = [s for s in store.at("reflectivity") if s.site == site.upper()]
-        return tile(scans, "reflectivity", z, x, y)
+        return tile(scans, "reflectivity", z, x, y, raw)
 
     @app.get("/api/v1/frames")
     def frames(product: Product = "reflectivity") -> dict:
