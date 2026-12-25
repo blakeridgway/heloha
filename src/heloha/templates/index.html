@@ -10,6 +10,9 @@
     body { background: #0d1117; color: #e6edf3; font-family: 'SF Mono', 'Fira Mono', monospace; }
     #map { width: 100vw; height: 100vh; }
 
+    /* OpenStreetMap has no dark tiles, so darken the standard ones. */
+    .basemap { filter: invert(1) hue-rotate(180deg) saturate(.25) brightness(.75) contrast(.9); }
+
     /* ── shared panel style ── */
     .panel {
       background: rgba(13,17,23,0.90);
@@ -27,10 +30,12 @@
       font-size: 12px; color: #8b949e;
       white-space: nowrap; letter-spacing: 0.02em;
       display: flex; align-items: center; gap: 0;
+      pointer-events: auto;
     }
     #hud .site  { color: #58a6ff; font-weight: 700; font-size: 13px; }
     #hud .label { color: #c9d1d9; }
     #hud .hi    { color: #3fb950; font-weight: 600; }
+    #hud .bad   { color: #f85149; font-weight: 600; }
     #hud .sep   { color: #30363d; margin: 0 10px; user-select: none; }
 
     /* ── Loop player ── */
@@ -107,15 +112,17 @@
 
   <!-- Top HUD -->
   <div id="hud" class="panel">
-    <span class="site">15 NEXRAD</span>
+    <span class="site" id="sites-live">– NEXRAD</span>
     <span class="sep">|</span>
     <span class="label" id="product-label">Base Reflectivity 0.5°</span>
     <span class="sep">|</span>
-    <span class="label">KTLX </span><span class="hi" id="scan-time">—</span>
+    <span class="label" id="scan-site"></span><span class="hi" id="scan-time">no data</span>
     <span class="sep">|</span>
     <span class="hi" id="utc-clock">--:-- UTC</span>
     <span class="sep">·</span>
     <span class="label" id="cst-clock">--:-- CDT</span>
+    <span class="sep">|</span>
+    <span class="label" id="alert-status">alerts loading</span>
   </div>
 
   <!-- Loop player -->
@@ -130,195 +137,191 @@
     <span id="frame-time"></span>
   </div>
 
-  <!-- Reflectivity legend -->
-  <div id="legend" class="panel">
-    <div class="legend-title">dBZ</div>
-    <div class="legend-row"><div class="swatch" style="background:#028e00"></div><span class="lbl">20 – 25</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#01b44c"></div><span class="lbl">25 – 30</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#9ce400"></div><span class="lbl">30 – 35</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#d8d800"></div><span class="lbl">35 – 40</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#ffaa00"></div><span class="lbl">40 – 45</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#ff0000"></div><span class="lbl">45 – 50</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#d00000"></div><span class="lbl">50 – 55</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#c00080"></div><span class="lbl">55 – 60</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#fff700"></div><span class="lbl">&gt; 60</span></div>
+  <!-- Legends, from the same color scales the tiles use -->
+  {% for product, id, unit in [("reflectivity", "legend", "dBZ"), ("velocity", "vel-legend", "m/s")] %}
+  <div id="{{ id }}" class="panel">
+    <div class="legend-title">{{ unit }}</div>
+    {% for band in palettes[product] %}
+    <div class="legend-row"><div class="swatch" style="background:{{ band.color }}"></div><span class="lbl">{{ band.label }}</span></div>
+    {% endfor %}
   </div>
-
-  <!-- Velocity legend -->
-  <div id="vel-legend" class="panel">
-    <div class="legend-title">m/s</div>
-    <div class="legend-row"><div class="swatch" style="background:#ff0000"></div><span class="lbl">≤ −27 inbound</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#ff6666"></div><span class="lbl">−27 – −14</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#ffaaaa"></div><span class="lbl">−14 – −1</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#333;border:1px solid #444"></div><span class="lbl">near zero</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#aaffaa"></div><span class="lbl">+1 – +14</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#00cc00"></div><span class="lbl">+14 – +27</span></div>
-    <div class="legend-row"><div class="swatch" style="background:#006600"></div><span class="lbl">≥ +27 outbound</span></div>
-  </div>
+  {% endfor %}
 
   <div id="map"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
   // ── NEXRAD site list ──────────────────────────────────────────────────────
-  const nexradSites = [
-    { id: 'KTLX', name: 'Oklahoma City, OK', lat: 35.3331, lon: -97.2778 },
-    { id: 'KINX', name: 'Tulsa, OK',          lat: 36.1750, lon: -95.5647 },
-    { id: 'KVNX', name: 'Vance AFB, OK',      lat: 36.7408, lon: -98.1278 },
-    { id: 'KFDR', name: 'Frederick, OK',       lat: 34.3622, lon: -98.9764 },
-    { id: 'KSRX', name: 'Fort Smith, AR',      lat: 35.2906, lon: -94.3619 },
-    { id: 'KLZK', name: 'Little Rock, AR',     lat: 34.8364, lon: -92.2622 },
-    { id: 'KSHV', name: 'Shreveport, LA',      lat: 32.4508, lon: -93.8411 },
-    { id: 'KFWS', name: 'Fort Worth, TX',      lat: 32.5728, lon: -97.3028 },
-    { id: 'KDYX', name: 'Dyess AFB, TX',       lat: 32.5386, lon: -99.2539 },
-    { id: 'KAMA', name: 'Amarillo, TX',        lat: 35.2333, lon: -101.709 },
-    { id: 'KLBB', name: 'Lubbock, TX',         lat: 33.6542, lon: -101.814 },
-    { id: 'KICT', name: 'Wichita, KS',         lat: 37.6545, lon: -97.4433 },
-    { id: 'KDDC', name: 'Dodge City, KS',      lat: 37.7608, lon: -99.9689 },
-    { id: 'KSGF', name: 'Springfield, MO',     lat: 37.2353, lon: -93.4008 },
-    { id: 'KEAX', name: 'Kansas City, MO',     lat: 38.8100, lon: -94.2644 },
-  ];
+  const nexradSites = {{ sites | tojson }};
 
   // ── Map init ─────────────────────────────────────────────────────────────
   const map = L.map('map', { center: [36.0, -97.5], zoom: 7, zoomControl: true });
 
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-    maxZoom: 19,
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19, className: 'basemap',
   }).addTo(map);
 
   // ── State ─────────────────────────────────────────────────────────────────
+  const OPACITY = 0.85;
   const state = {
     product: 'reflectivity',
-    frameCount: 0,
-    currentFrame: -1,   // -1 = live (always latest)
-    playing: false,
+    frame: null,        // scan time in epoch seconds, or null for live
+    frames: [],         // scan times, oldest→newest
+    version: '',        // changes when the live picture does
     playTimer: null,
-    frames: [],         // [{index, time, age_seconds}] oldest→newest
   };
+  const $ = id => document.getElementById(id);
+  const utc = t => new Date(t * 1000).toLocaleTimeString('en-US', {
+    timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }) + ' UTC';
 
-  // ── Radar tile layer ──────────────────────────────────────────────────────
-  let radarLayer = null;
+  // ── Radar tile layers ─────────────────────────────────────────────────────
+  // One layer per frame, all kept on the map with only the current one visible,
+  // so stepping through the loop doesn't blink.
+  const layers = new Map();   // tile URL → layer
 
-  function tileUrl() {
-    const frame = state.currentFrame === -1 ? 'latest' : state.currentFrame;
-    return `/api/v1/tile/composite/${state.product}/${frame}/{z}/{x}/{y}.png`;
+  function tileUrl(frame) {
+    const base = `/api/v1/tile/composite/${state.product}/`;
+    return frame === null
+      ? `${base}latest/{z}/{x}/{y}.png?v=${state.version}`
+      : `${base}${frame}/{z}/{x}/{y}.png`;
   }
 
-  function refreshLayer() {
-    if (radarLayer) map.removeLayer(radarLayer);
-    radarLayer = L.tileLayer(tileUrl(), {
-      opacity: 0.85, maxZoom: 19, updateWhenIdle: false,
-    }).addTo(map);
-    updateFrameTime();
-  }
-
-  function updateFrameTime() {
-    const el = document.getElementById('frame-time');
-    const badge = document.getElementById('live-badge');
-    if (state.currentFrame === -1 || state.frames.length === 0) {
-      el.textContent = '';
-      badge.classList.remove('hidden');
-    } else {
-      const f = state.frames[state.currentFrame];
-      if (f) {
-        const t = new Date(f.time);
-        el.textContent = t.toLocaleTimeString('en-US', {
-          timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false,
-        }) + ' UTC';
-      }
-      badge.classList.add('hidden');
+  function layerFor(frame) {
+    const url = tileUrl(frame);
+    if (!layers.has(url)) {
+      const layer = L.tileLayer(url, { opacity: 0, maxZoom: 19 });
+      layer.ready = false;
+      layer.on('loading', () => { layer.ready = false; });
+      layer.on('load', () => { layer.ready = true; if (url === tileUrl(state.frame)) reveal(); });
+      layers.set(url, layer);
+      layer.addTo(map);
     }
+    return layers.get(url);
+  }
+
+  // Show the current layer and hide the rest.
+  function reveal() {
+    const current = tileUrl(state.frame);
+    layers.forEach((layer, url) => layer.setOpacity(url === current ? OPACITY : 0));
+    prune();
+  }
+
+  // Drop layers no longer needed, so they don't compete for tiles with those that are.
+  function prune() {
+    const wanted = new Set([tileUrl(state.frame)]);
+    if (state.frame !== null) state.frames.forEach(t => wanted.add(tileUrl(t)));
+    layers.forEach((layer, url) => {
+      if (!wanted.has(url) && layer.options.opacity === 0) { map.removeLayer(layer); layers.delete(url); }
+    });
+  }
+
+  // The old layer stays up until the new one has loaded.
+  function showFrame(frame) {
+    state.frame = frame;
+    if (layerFor(frame).ready) reveal(); else prune();
+    const s = $('scrubber');
+    s.max = Math.max(0, state.frames.length - 1);
+    s.value = frame === null ? s.max : state.frames.indexOf(frame);
+    $('frame-time').textContent = frame === null ? '' : utc(frame);
+    $('live-badge').classList.toggle('hidden', frame !== null);
+  }
+
+  function clearLayers() {
+    layers.forEach(layer => map.removeLayer(layer));
+    layers.clear();
   }
 
   // ── Product toggle ────────────────────────────────────────────────────────
   function setProduct(p) {
-    state.product = p;
-    state.currentFrame = -1;
     stopPlay();
-    document.getElementById('btn-refl').classList.toggle('active', p === 'reflectivity');
-    document.getElementById('btn-vel').classList.toggle('active', p === 'velocity');
-    document.getElementById('product-label').textContent =
+    clearLayers();
+    state.product = p;
+    state.frame = null;
+    state.frames = [];
+    state.version = '';
+    $('btn-refl').classList.toggle('active', p === 'reflectivity');
+    $('btn-vel').classList.toggle('active', p === 'velocity');
+    $('product-label').textContent =
       p === 'reflectivity' ? 'Base Reflectivity 0.5°' : 'Base Velocity 0.5°';
-    document.getElementById('legend').style.display     = p === 'reflectivity' ? '' : 'none';
-    document.getElementById('vel-legend').style.display = p === 'velocity'     ? '' : 'none';
-    fetchFrames().then(() => refreshLayer());
+    $('legend').style.display     = p === 'reflectivity' ? 'block' : 'none';
+    $('vel-legend').style.display = p === 'velocity'     ? 'block' : 'none';
+    fetchFrames();
   }
 
-  // ── Scrubber / frame nav ──────────────────────────────────────────────────
+  // ── Scrubber: the right-hand end is live ──────────────────────────────────
   function onScrub(val) {
     stopPlay();
     const i = parseInt(val);
-    state.currentFrame = i < state.frameCount ? i : -1;
-    refreshLayer();
-  }
-
-  function updateScrubber() {
-    const s = document.getElementById('scrubber');
-    s.max = Math.max(0, state.frameCount - 1);
-    s.value = state.currentFrame === -1 ? s.max : state.currentFrame;
+    showFrame(i < state.frames.length - 1 ? state.frames[i] : null);
   }
 
   // ── Playback ──────────────────────────────────────────────────────────────
   function playToggle() {
-    state.playing ? stopPlay() : startPlay();
+    state.playTimer ? stopPlay() : startPlay();
   }
 
   function startPlay() {
-    if (state.frameCount < 2) return;
-    state.playing = true;
-    document.getElementById('btn-play').textContent = '⏸';
-    // Start from oldest if currently live
-    if (state.currentFrame === -1) state.currentFrame = 0;
+    if (state.frames.length < 2) return;
+    $('btn-play').textContent = '⏸';
+    state.frames.forEach(layerFor);
+    if (state.frame === null) showFrame(state.frames[0]);
     state.playTimer = setInterval(() => {
-      state.currentFrame = (state.currentFrame + 1) % state.frameCount;
-      updateScrubber();
-      refreshLayer();
+      const next = state.frames[(state.frames.indexOf(state.frame) + 1) % state.frames.length];
+      if (layerFor(next).ready) showFrame(next);   // otherwise wait for its tiles
     }, 500);
   }
 
   function stopPlay() {
-    state.playing = false;
-    document.getElementById('btn-play').textContent = '▶';
-    if (state.playTimer) { clearInterval(state.playTimer); state.playTimer = null; }
+    clearInterval(state.playTimer);
+    state.playTimer = null;
+    $('btn-play').textContent = '▶';
   }
 
   // ── Frame metadata ────────────────────────────────────────────────────────
   async function fetchFrames() {
+    const product = state.product;
+    let d;
     try {
-      const r = await fetch(`/api/v1/frames?product=${state.product}`);
-      const d = await r.json();
-      state.frameCount = d.frame_count || 0;
-      state.frames = d.frames || [];
-      updateScrubber();
-      const velBtn = document.getElementById('btn-vel');
-      if (state.product === 'reflectivity') {
-        // check if vel has any frames
-        const vr = await fetch('/api/v1/frames?product=velocity');
-        const vd = await vr.json();
-        velBtn.disabled = (vd.frame_count || 0) === 0;
-        velBtn.title = velBtn.disabled ? 'Velocity not available from this source' : '';
-      }
-    } catch(e) { console.warn('frames fetch failed', e); }
-  }
+      const r = await fetch(`/api/v1/frames?product=${product}`);
+      if (!r.ok) throw new Error(r.status);
+      d = await r.json();
+    } catch (e) {
+      $('sites-live').textContent = 'server unreachable';
+      $('sites-live').className = 'bad';
+      return;
+    }
+    if (product !== state.product) return;   // switched while waiting
 
-  // ── Scan time ─────────────────────────────────────────────────────────────
-  async function fetchScanTime() {
-    try {
-      const r = await fetch('/api/v1/scan-time');
-      document.getElementById('scan-time').textContent = await r.text();
-    } catch(e) {}
+    const live = d.sites_live.length;
+    $('sites-live').textContent = `${live}/${d.sites_total} NEXRAD`;
+    $('sites-live').className = live < d.sites_total ? 'bad' : 'site';
+    $('sites-live').title = 'Radars with a scan from the last 20 minutes';
+    const newest = d.frames[d.frames.length - 1];
+    $('scan-site').textContent = d.reference ? d.reference + '\u00a0' : '';
+    $('scan-time').textContent = newest ? utc(newest) : 'no data';
+
+    state.frames = d.frames;
+    state.version = `${d.version}-${live}`;
+    if (state.playTimer) {
+      state.frames.forEach(layerFor);
+    } else if (state.frame !== null && !state.frames.includes(state.frame)) {
+      showFrame(state.frames[0] ?? null);    // the frame on screen aged out
+    } else {
+      showFrame(state.frame);
+    }
   }
 
   // ── UTC / CDT clock ───────────────────────────────────────────────────────
   function updateClock() {
     const now = new Date();
     document.getElementById('utc-clock').textContent =
-      now.toLocaleTimeString('en-US', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' UTC';
+      now.toLocaleTimeString('en-US', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }) + ' UTC';
     const tzName = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', timeZoneName: 'short' })
       .formatToParts(now).find(p => p.type === 'timeZoneName')?.value || 'CT';
     document.getElementById('cst-clock').textContent =
-      now.toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' ' + tzName;
+      now.toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }) + ' ' + tzName;
   }
   setInterval(updateClock, 1000);
   updateClock();
@@ -334,6 +337,9 @@
     'Special Weather Statement':    '#FFE4B5',
   };
 
+  // Alert text comes from outside, so it is never inserted as HTML.
+  const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
   function alertColor(event) {
     for (const [k, v] of Object.entries(alertColors)) {
       if (event && event.includes(k)) return v;
@@ -348,25 +354,40 @@
 
   let warningLayer = null;
   async function fetchWarnings() {
+    const status = $('alert-status');
     try {
-      const r = await fetch('https://api.weather.gov/alerts/active?area=OK,TX,KS,AR,MO,LA,CO,NM');
+      const r = await fetch('/api/v1/alerts');
+      if (!r.ok) throw new Error(r.status);
       const d = await r.json();
-      if (warningLayer) map.removeLayer(warningLayer);
-      warningLayer = L.geoJSON(d, {
-        filter: f => f.geometry !== null,
+      const next = L.geoJSON(d, {
         pane: 'warnings',
         style: f => {
           const c = alertColor(f.properties.event);
-          return { color: c, weight: 2.5, opacity: 1, fillColor: c, fillOpacity: 0.30, dashArray: '6 4' };
+          // Watches cover many counties: outline them, and leave the radar readable.
+          const fill = f.properties.event.includes('Warning') ? 0.30 : 0.06;
+          return { color: c, weight: 2.5, opacity: 1, fillColor: c, fillOpacity: fill, dashArray: '6 4' };
         },
         onEachFeature: (f, layer) => {
           layer.bindTooltip(
-            `<b>${f.properties.event}</b><br>${f.properties.areaDesc || ''}`,
+            `<b>${escapeHtml(f.properties.event)}</b><br>${escapeHtml(f.properties.areaDesc)}`,
             { sticky: true, opacity: 0.95, className: 'warn-tip' }
           );
         },
-      }).addTo(map);
-    } catch(e) { console.warn('warnings fetch failed', e); }
+      });
+      if (warningLayer) map.removeLayer(warningLayer);
+      warningLayer = next.addTo(map);
+
+      const hidden = Object.entries(d.not_drawn);
+      const count = hidden.reduce((sum, [, n]) => sum + n, 0);
+      const stale = !d.updated || Date.now() - new Date(d.updated) > 6 * 60_000;
+      status.className = stale ? 'bad' : 'label';
+      status.textContent = stale ? 'alerts not updating'
+        : `${d.features.length} alerts` + (count ? ` (+${count} not mapped)` : '');
+      status.title = hidden.map(([event, n]) => `${event}: ${n}`).join('\n');
+    } catch(e) {
+      status.className = 'bad';
+      status.textContent = 'alerts not updating';
+    }
   }
 
   // ── Range rings + site markers ────────────────────────────────────────────
@@ -400,15 +421,10 @@
   L.control.scale({ imperial: true, metric: true, position: 'bottomright' }).addTo(map);
 
   // ── Boot ──────────────────────────────────────────────────────────────────
-  fetchFrames().then(() => refreshLayer());
+  fetchFrames();
   fetchWarnings();
-  fetchScanTime();
-
-  setInterval(fetchFrames,   120_000);
-  setInterval(fetchWarnings, 120_000);
-  setInterval(fetchScanTime,  60_000);
-  // Auto-refresh live layer every 60 s when not looping
-  setInterval(() => { if (!state.playing && state.currentFrame === -1) refreshLayer(); }, 60_000);
+  setInterval(fetchFrames,   30_000);
+  setInterval(fetchWarnings, 60_000);
   </script>
 </body>
 </html>
